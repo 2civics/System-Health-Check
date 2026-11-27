@@ -1,6 +1,6 @@
 <#PSScriptInfo
 
-.VERSION 3.1.1
+.VERSION 3.1.2
 
 .GUID 842a8b56-a4d0-4cad-8f89-55d9e27a28b8
 
@@ -10,22 +10,23 @@
 
 .COPYRIGHT (c) 2026 waresoft. All rights reserved.
 
-.TAGS PowerShell PowerShell7 Windows FluentUI HealthCheck Security
+.TAGS PowerShell PowerShell7 Windows Windows11 Windows10 FluentUI WPF GUI HealthCheck Diagnostics Maintenance Cleanup Security Defender SMART Monitoring Automation SysAdmin
 
 .LICENSEURI https://opensource.org/licenses/MIT
 
 .PROJECTURI https://github.com/2civics/System-Health-Check
 
 .RELEASENOTES
-v3.1.1 - Major UI, Cross-Host & Diagnostic Release:
-- Replaced static console/HTML output with a native multi-page WPF Fluent UI desktop app featuring Dark/Light themes, Win32 DWM integration, and auto-hidden console window.
-- Added cross-host elevation preserving pwsh.exe (PS 7.x) or powershell.exe (PS 5.1) with automatic STA threading and Windows 10/11 build detection.
-- Moved telemetry and cleanup to a non-blocking background STA runspace with live progress tracking, clipboard summary export, and on-demand re-scans.
-- Introduced a 0-100 Health Score (Grades S-D) with itemized deductions across hardware, security, and stability.
-- Expanded diagnostics to include hardware model, latest hotfix, power plan, battery wear, Top 5 RAM/CPU processes, SMART power-on hours, TRIM policy, Volume Shadow Copies, a 12-point Security Matrix (TPM 2.0, Secure Boot, Defender/Tamper, VBS, HVCI, KHSP, Credential Guard, RunAsPPL, BitLocker, CFA, UAC/RDP), ping/DNS latency, Windows Firewall status, DISM /CheckHealth, 24h app crashes, 7d KP41/WHEA hardware errors, startup items, and searchable System event logs.
-- Added >7d UWP TempState cleanup and per-task byte reclamation tracking while preserving Windows Update downloads and crash Minidumps.
+v3.1.2
+- Separated the sidebar action into two buttons: "Re-Run Audit (Read-Only)" and "Clean & Optimize".
+- Changed startup behavior to run a read-only audit only (previews estimated reclaimable space and checks current Defender signature status without deleting files, flushing caches, optimizing drives, or updating signatures).
+- Added automatic Windows Dark/Light mode detection on startup via AppsUseLightTheme while keeping the manual theme toggle button.
+- Updated Overview KPI tile, Maintenance header, and clipboard summary to dynamically distinguish between "Reclaimable Space" (audit) and "Space Reclaimed" (cleanup).
+- Added button lock while a task is running, plus automatic navigation to the Maintenance tab and completion toast after "Clean & Optimize".
 
 #>
+
+# Preserve current PowerShell host (pwsh.exe for PS 7.x, powershell.exe for PS 5.1)
 
 # Preserve current PowerShell host (pwsh.exe for PS 7.x, powershell.exe for PS 5.1)
 
@@ -57,7 +58,7 @@ $ProgressPreference    = 'SilentlyContinue'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 
 # =======================================================================
-# DETECT WINDOWS VERSION BEFORE RENDERING UI
+# DETECT WINDOWS VERSION & THEME PREFERENCE BEFORE RENDERING UI
 # =======================================================================
 $osBoot = Get-CimInstance Win32_OperatingSystem -Property Caption, BuildNumber -ErrorAction SilentlyContinue
 $osBuildNum = if ($osBoot -and $osBoot.BuildNumber) { [int]$osBoot.BuildNumber } else { [Environment]::OSVersion.Version.Build }
@@ -69,6 +70,9 @@ $osDisplayName = if ($osBoot -and $osBoot.Caption) {
     'Windows 10'
 }
 $psVerTag = "PS $($PSVersionTable.PSVersion.Major).$($PSVersionTable.PSVersion.Minor)"
+
+$appsLight = (Get-ItemProperty 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction SilentlyContinue).AppsUseLightTheme
+$initialDark = ($appsLight -ne 1)
 
 # =======================================================================
 # WIN32 / DWM NATIVE WINDOWS 10 & 11 INTEGRATION
@@ -276,6 +280,9 @@ $script:LightDict = [Windows.Markup.XamlReader]::Parse($lightDictXml)
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="HoverBg" Property="Opacity" Value="1"/>
                                 </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.5"/>
+                                </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
@@ -301,6 +308,9 @@ $script:LightDict = [Windows.Markup.XamlReader]::Parse($lightDictXml)
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="HoverBg" Property="Opacity" Value="1"/>
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.5"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -485,10 +495,16 @@ $script:LightDict = [Windows.Markup.XamlReader]::Parse($lightDictXml)
                                 <TextBlock Text="Copy Summary" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
-                        <Button x:Name="BtnRescan" Style="{StaticResource AccentBtnStyle}">
+                        <Button x:Name="BtnAudit" Style="{StaticResource FluentBtnStyle}" Margin="0,0,0,8" HorizontalContentAlignment="Center">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <TextBlock Text="Re-Run Audit &amp; Clean" VerticalAlignment="Center"/>
+                                <TextBlock Text="Re-Run Audit (Read-Only)" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnClean" Style="{StaticResource AccentBtnStyle}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="Clean &amp; Optimize" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -542,7 +558,7 @@ $script:LightDict = [Windows.Markup.XamlReader]::Parse($lightDictXml)
                                              Foreground="{DynamicResource AccentBrush}" Background="Transparent" BorderThickness="0"/>
                             </Grid>
                             <Grid>
-                                <TextBlock x:Name="TxtLoadingFoot" Text="Auditing hardware, security posture &amp; safe maintenance tasks" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"/>
+                                <TextBlock x:Name="TxtLoadingFoot" Text="Read-only system health &amp; security audit" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"/>
                                 <TextBlock x:Name="LoadPctText" Text="5%" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Right"/>
                             </Grid>
                         </StackPanel>
@@ -631,10 +647,10 @@ $script:LightDict = [Windows.Markup.XamlReader]::Parse($lightDictXml)
                                     <StackPanel>
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                             <TextBlock Text="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Foreground="{DynamicResource AccentBrush}" Margin="0,0,8,0"/>
-                                            <TextBlock Text="Space Reclaimed" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}"/>
+                                            <TextBlock x:Name="KpiMaintTitle" Text="Reclaimable Space" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}"/>
                                         </StackPanel>
                                         <TextBlock x:Name="KpiMaintVal" Text="0 MB" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                        <TextBlock x:Name="KpiMaintSub" Text="Safe cleanup complete" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock x:Name="KpiMaintSub" Text="Audit only" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                 </Border>
                             </Grid>
@@ -859,12 +875,12 @@ $script:LightDict = [Windows.Markup.XamlReader]::Parse($lightDictXml)
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
-                                    <TextBlock Text="Weekly Maintenance &amp; Safe Cleanup Summary" FontSize="15" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="TxtMaintBannerTitle" Text="Maintenance Preview (Read-Only Audit)" FontSize="15" FontWeight="SemiBold"/>
                                     <TextBlock Text="Temporary caches, storage optimization, and threat signature updates." FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <StackPanel Margin="0,0,24,0">
-                                        <TextBlock Text="NET SPACE RECLAIMED" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}"/>
+                                        <TextBlock x:Name="TxtMaintSpaceLabel" Text="EST. RECLAIMABLE" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}"/>
                                         <TextBlock x:Name="TxtReclaimedTotal" Text="0 MB" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource OkFgBrush}"/>
                                     </StackPanel>
                                     <StackPanel>
@@ -880,8 +896,8 @@ $script:LightDict = [Windows.Markup.XamlReader]::Parse($lightDictXml)
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="Maintenance Task" Binding="{Binding Task}" Width="210"/>
                                     <DataGridTextColumn Header="Details" Binding="{Binding Detail}" Width="*"/>
-                                    <DataGridTextColumn Header="Freed" Binding="{Binding Freed}" Width="100"/>
-                                    <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="95"/>
+                                    <DataGridTextColumn Header="Size / Freed" Binding="{Binding Freed}" Width="110"/>
+                                    <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="105"/>
                                 </DataGrid.Columns>
                             </DataGrid>
                         </Border>
@@ -921,9 +937,9 @@ $ctrl['TxtLoadingTitle'].Text = "Auditing $osDisplayName Telemetry"
 $ctrl['TxtHeaderSub'].Text    = "$($env:COMPUTERNAME)  |  $osDisplayName (Build $osBuildNum)  |  Scanning..."
 
 # =======================================================================
-# ATOMIC MERGED-DICTIONARY THEME SWITCHER
+# ATOMIC MERGED-DICTIONARY THEME SWITCHER (AUTO-DETECTED AT LAUNCH)
 # =======================================================================
-$script:IsDarkTheme = $true
+$script:IsDarkTheme = $initialDark
 
 function Set-Theme {
     param([bool]$Dark)
@@ -948,6 +964,9 @@ function Set-Theme {
         [System.Windows.MessageBox]::Show("Theme switch error: $_", "System Health", "OK", "Warning") | Out-Null
     }
 }
+
+# Apply Windows theme automatically before showing window
+Set-Theme $initialDark
 
 $window.Add_SourceInitialized({
     $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($window)).Handle
@@ -1041,7 +1060,7 @@ function New-Badge {
 }
 
 # =======================================================================
-# BACKGROUND TELEMETRY & SAFE MAINTENANCE WORKER (EXACT 3.1 PIPELINE)
+# BACKGROUND TELEMETRY & OPTIONAL SAFE MAINTENANCE WORKER (3.1 PIPELINE)
 # =======================================================================
 $script:Sync = [hashtable]::Synchronized(@{
     Pct    = 0
@@ -1052,7 +1071,7 @@ $script:Sync = [hashtable]::Synchronized(@{
 })
 
 $workerScript = {
-    param($Sync)
+    param($Sync, [bool]$RunCleanup = $false)
     $ErrorActionPreference = 'Continue'
     $ProgressPreference    = 'SilentlyContinue'
 
@@ -1311,105 +1330,176 @@ $workerScript = {
             }
         }
 
-        # 7. Safe Maintenance & Cleanup (Exact 3.1 pipeline without WU cache or Minidump deletion)
-        $Sync.Pct = 82; $Sync.Status = 'Running safe cleanup & drive optimization...'
+        # 7. Maintenance Preview (Audit-Only) OR Execute Safe Cleanup & Optimization
         $freeBefore = (Get-PSDrive -Name $sysDrive).Free
         $maint = New-Object System.Collections.Generic.List[object]
+        $tCut = (Get-Date).AddDays(-7)
 
-        # Temp >7d
-        $tCnt = 0; $tBytes = 0.0; $tCut = (Get-Date).AddDays(-7)
-        foreach ($fld in (@($env:TEMP, "$env:SystemRoot\Temp", "$env:LocalAppData\Temp") | Select-Object -Unique)) {
-            if (Test-Path $fld) {
-                Get-ChildItem -Path $fld -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $tCut } | ForEach-Object {
-                    $len = $_.Length; try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop; $tCnt++; $tBytes += $len } catch {}
-                }
-            }
-        }
-        $maint.Add([PSCustomObject]@{ Task = 'Temp Directories (>7d)'; Detail = "Removed $tCnt stale temporary file(s)"; Freed = Format-Bytes $tBytes; Status = 'OK' })
+        if ($RunCleanup) {
+            $Sync.Pct = 82; $Sync.Status = 'Running safe cleanup & drive optimization...'
 
-        # UWP TempState >7d
-        $uCnt = 0; $uBytes = 0.0
-        if (Test-Path "$env:LocalAppData\Packages") {
-            Get-ChildItem "$env:LocalAppData\Packages" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-                @((Join-Path $_.FullName "TempState"), (Join-Path $_.FullName "AC\Temp")) | Where-Object { Test-Path $_ } | ForEach-Object {
-                    Get-ChildItem -Path $_ -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $tCut } | ForEach-Object {
-                        $len = $_.Length; try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop; $uCnt++; $uBytes += $len } catch {}
+            # Temp >7d
+            $tCnt = 0; $tBytes = 0.0
+            foreach ($fld in (@($env:TEMP, "$env:SystemRoot\Temp", "$env:LocalAppData\Temp") | Select-Object -Unique)) {
+                if (Test-Path $fld) {
+                    Get-ChildItem -Path $fld -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $tCut } | ForEach-Object {
+                        $len = $_.Length; try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop; $tCnt++; $tBytes += $len } catch {}
                     }
                 }
             }
-        }
-        $maint.Add([PSCustomObject]@{ Task = 'UWP App TempState (>7d)'; Detail = "Removed $uCnt stale Store app temp file(s)"; Freed = Format-Bytes $uBytes; Status = 'OK' })
+            $maint.Add([PSCustomObject]@{ Task = 'Temp Directories (>7d)'; Detail = "Removed $tCnt stale temporary file(s)"; Freed = Format-Bytes $tBytes; Status = 'OK' })
 
-        # Delivery Optimization
-        if (Get-Command Delete-DeliveryOptimizationCache -ErrorAction SilentlyContinue) {
-            try {
-                Delete-DeliveryOptimizationCache -Force -ErrorAction Stop | Out-Null
-                $maint.Add([PSCustomObject]@{ Task = 'Delivery Optimization'; Detail = 'Cleared peer delivery cache via native cmdlet'; Freed = 'Auto'; Status = 'OK' })
-            } catch {
-                $maint.Add([PSCustomObject]@{ Task = 'Delivery Optimization'; Detail = 'Skipped (service unavailable or busy)'; Freed = '-'; Status = 'Skipped' })
-            }
-        } else {
-            $maint.Add([PSCustomObject]@{ Task = 'Delivery Optimization'; Detail = 'Cmdlet unavailable on this Windows edition'; Freed = '-'; Status = 'Skipped' })
-        }
-
-        # Package Manager Caches
-        $pBytes = 0.0
-        foreach ($cp in @("$env:LocalAppData\UniGetUI\CachedData", "$env:LocalAppData\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\cache")) {
-            if (Test-Path $cp) {
-                Get-ChildItem $cp -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
-                    $len = $_.Length; try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop; $pBytes += $len } catch {}
+            # UWP TempState >7d
+            $uCnt = 0; $uBytes = 0.0
+            if (Test-Path "$env:LocalAppData\Packages") {
+                Get-ChildItem "$env:LocalAppData\Packages" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                    @((Join-Path $_.FullName "TempState"), (Join-Path $_.FullName "AC\Temp")) | Where-Object { Test-Path $_ } | ForEach-Object {
+                        Get-ChildItem -Path $_ -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $tCut } | ForEach-Object {
+                            $len = $_.Length; try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop; $uCnt++; $uBytes += $len } catch {}
+                        }
+                    }
                 }
             }
-        }
-        $maint.Add([PSCustomObject]@{ Task = 'UniGetUI & Winget Cache'; Detail = 'Pruned package manager download caches'; Freed = Format-Bytes $pBytes; Status = 'OK' })
+            $maint.Add([PSCustomObject]@{ Task = 'UWP App TempState (>7d)'; Detail = "Removed $uCnt stale Store app temp file(s)"; Freed = Format-Bytes $uBytes; Status = 'OK' })
 
-        # Recycle Bin & DNS/ARP
-        $rbBytes = 0.0
-        try {
-            $sh = New-Object -ComObject Shell.Application
-            $rf = $sh.NameSpace(0xA)
-            if ($rf) { foreach ($it in $rf.Items()) { $rbBytes += [double]$it.Size } }
-        } catch {}
-        Clear-RecycleBin -Force -ErrorAction SilentlyContinue -WarningAction SilentlyContinue
-        Clear-DnsClientCache -ErrorAction SilentlyContinue
-        netsh interface ip delete arpcache | Out-Null
-        $maint.Add([PSCustomObject]@{ Task = 'Recycle Bin & DNS/ARP'; Detail = 'Emptied Recycle Bin; flushed DNS & ARP caches'; Freed = Format-Bytes $rbBytes; Status = 'OK' })
-
-        # Storage Optimization
-        $optList = New-Object System.Collections.Generic.List[string]
-        Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter } | ForEach-Object {
-            $lt = $_.DriveLetter
-            $pt = Get-Partition -DriveLetter $lt -ErrorAction SilentlyContinue
-            $pd = if ($pt) { Get-PhysicalDisk -DeviceNumber $pt.DiskNumber -ErrorAction SilentlyContinue } else { $null }
-            if ($pd -and $pd.MediaType -eq 'HDD') {
-                Optimize-Volume -DriveLetter $lt -Defrag -Verbose:$false -ErrorAction SilentlyContinue
-                $optList.Add("${lt}: Defrag")
+            # Delivery Optimization
+            if (Get-Command Delete-DeliveryOptimizationCache -ErrorAction SilentlyContinue) {
+                try {
+                    Delete-DeliveryOptimizationCache -Force -ErrorAction Stop | Out-Null
+                    $maint.Add([PSCustomObject]@{ Task = 'Delivery Optimization'; Detail = 'Cleared peer delivery cache via native cmdlet'; Freed = 'Auto'; Status = 'OK' })
+                } catch {
+                    $maint.Add([PSCustomObject]@{ Task = 'Delivery Optimization'; Detail = 'Skipped (service unavailable or busy)'; Freed = '-'; Status = 'Skipped' })
+                }
             } else {
-                Optimize-Volume -DriveLetter $lt -ReTrim -Verbose:$false -ErrorAction SilentlyContinue
-                $optList.Add("${lt}: TRIM")
+                $maint.Add([PSCustomObject]@{ Task = 'Delivery Optimization'; Detail = 'Cmdlet unavailable on this Windows edition'; Freed = '-'; Status = 'Skipped' })
             }
-        }
-        $maint.Add([PSCustomObject]@{ Task = 'Fixed Drive Optimization'; Detail = ($optList.ToArray() -join ', '); Freed = 'Done'; Status = 'OK' })
 
-        # 8. Defender Signature Update
-        $Sync.Pct = 92; $Sync.Status = 'Updating Windows Defender threat signatures...'
-        $defSW = [System.Diagnostics.Stopwatch]::StartNew()
-        try {
-            Update-MpSignature -ErrorAction Stop
-            $defSW.Stop()
-            $df = Get-MpComputerStatus -ErrorAction Stop
-            $maint.Add([PSCustomObject]@{
-                Task   = 'Defender Signatures'
-                Detail = "Updated in $([math]::Round($defSW.Elapsed.TotalSeconds, 1))s (v$($df.AntivirusSignatureVersion), Scan $($df.QuickScanAge)d ago)"
-                Freed  = 'Fresh'
-                Status = 'OK'
-            })
-        } catch {
-            $maint.Add([PSCustomObject]@{ Task = 'Defender Signatures'; Detail = "Update check warning: $_"; Freed = '-'; Status = 'Failed' })
+            # Package Manager Caches
+            $pBytes = 0.0
+            foreach ($cp in @("$env:LocalAppData\UniGetUI\CachedData", "$env:LocalAppData\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\cache")) {
+                if (Test-Path $cp) {
+                    Get-ChildItem $cp -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+                        $len = $_.Length; try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop; $pBytes += $len } catch {}
+                    }
+                }
+            }
+            $maint.Add([PSCustomObject]@{ Task = 'UniGetUI & Winget Cache'; Detail = 'Pruned package manager download caches'; Freed = Format-Bytes $pBytes; Status = 'OK' })
+
+            # Recycle Bin & DNS/ARP
+            $rbBytes = 0.0
+            try {
+                $sh = New-Object -ComObject Shell.Application
+                $rf = $sh.NameSpace(0xA)
+                if ($rf) { foreach ($it in $rf.Items()) { $rbBytes += [double]$it.Size } }
+            } catch {}
+            Clear-RecycleBin -Force -ErrorAction SilentlyContinue -WarningAction SilentlyContinue
+            Clear-DnsClientCache -ErrorAction SilentlyContinue
+            netsh interface ip delete arpcache | Out-Null
+            $maint.Add([PSCustomObject]@{ Task = 'Recycle Bin & DNS/ARP'; Detail = 'Emptied Recycle Bin; flushed DNS & ARP caches'; Freed = Format-Bytes $rbBytes; Status = 'OK' })
+
+            # Storage Optimization
+            $optList = New-Object System.Collections.Generic.List[string]
+            Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter } | ForEach-Object {
+                $lt = $_.DriveLetter
+                $pt = Get-Partition -DriveLetter $lt -ErrorAction SilentlyContinue
+                $pd = if ($pt) { Get-PhysicalDisk -DeviceNumber $pt.DiskNumber -ErrorAction SilentlyContinue } else { $null }
+                if ($pd -and $pd.MediaType -eq 'HDD') {
+                    Optimize-Volume -DriveLetter $lt -Defrag -Verbose:$false -ErrorAction SilentlyContinue
+                    $optList.Add("${lt}: Defrag")
+                } else {
+                    Optimize-Volume -DriveLetter $lt -ReTrim -Verbose:$false -ErrorAction SilentlyContinue
+                    $optList.Add("${lt}: TRIM")
+                }
+            }
+            $maint.Add([PSCustomObject]@{ Task = 'Fixed Drive Optimization'; Detail = ($optList.ToArray() -join ', '); Freed = 'Done'; Status = 'OK' })
+
+            # Defender Signature Update
+            $Sync.Pct = 92; $Sync.Status = 'Updating Windows Defender threat signatures...'
+            $defSW = [System.Diagnostics.Stopwatch]::StartNew()
+            try {
+                Update-MpSignature -ErrorAction Stop
+                $defSW.Stop()
+                $df = Get-MpComputerStatus -ErrorAction Stop
+                $maint.Add([PSCustomObject]@{
+                    Task   = 'Defender Signatures'
+                    Detail = "Updated in $([math]::Round($defSW.Elapsed.TotalSeconds, 1))s (v$($df.AntivirusSignatureVersion), Scan $($df.QuickScanAge)d ago)"
+                    Freed  = 'Fresh'
+                    Status = 'OK'
+                })
+            } catch {
+                $maint.Add([PSCustomObject]@{ Task = 'Defender Signatures'; Detail = "Update check warning: $_"; Freed = '-'; Status = 'Failed' })
+            }
+
+            $freeAfter = (Get-PSDrive -Name $sysDrive).Free
+            $reclaimed = [math]::Max(0.0, ($freeAfter - $freeBefore))
+        } else {
+            # Read-only audit mode: measure reclaimable space without deleting/modifying anything
+            $Sync.Pct = 84; $Sync.Status = 'Estimating reclaimable cache & Recycle Bin space (read-only)...'
+
+            $tCnt = 0; $tBytes = 0.0
+            foreach ($fld in (@($env:TEMP, "$env:SystemRoot\Temp", "$env:LocalAppData\Temp") | Select-Object -Unique)) {
+                if (Test-Path $fld) {
+                    Get-ChildItem -Path $fld -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $tCut } | ForEach-Object {
+                        $tCnt++; $tBytes += $_.Length
+                    }
+                }
+            }
+            $maint.Add([PSCustomObject]@{ Task = 'Temp Directories (>7d)'; Detail = "$tCnt stale temporary file(s) eligible"; Freed = Format-Bytes $tBytes; Status = if ($tCnt -gt 0) { 'Ready' } else { 'Clean' } })
+
+            $uCnt = 0; $uBytes = 0.0
+            if (Test-Path "$env:LocalAppData\Packages") {
+                Get-ChildItem "$env:LocalAppData\Packages" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                    @((Join-Path $_.FullName "TempState"), (Join-Path $_.FullName "AC\Temp")) | Where-Object { Test-Path $_ } | ForEach-Object {
+                        Get-ChildItem -Path $_ -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $tCut } | ForEach-Object {
+                            $uCnt++; $uBytes += $_.Length
+                        }
+                    }
+                }
+            }
+            $maint.Add([PSCustomObject]@{ Task = 'UWP App TempState (>7d)'; Detail = "$uCnt stale Store app temp file(s) eligible"; Freed = Format-Bytes $uBytes; Status = if ($uCnt -gt 0) { 'Ready' } else { 'Clean' } })
+
+            $maint.Add([PSCustomObject]@{ Task = 'Delivery Optimization'; Detail = 'Untouched in read-only audit (run Clean to clear)'; Freed = '-'; Status = 'Ready' })
+
+            $pBytes = 0.0
+            foreach ($cp in @("$env:LocalAppData\UniGetUI\CachedData", "$env:LocalAppData\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\cache")) {
+                if (Test-Path $cp) {
+                    Get-ChildItem $cp -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $pBytes += $_.Length }
+                }
+            }
+            $maint.Add([PSCustomObject]@{ Task = 'UniGetUI & Winget Cache'; Detail = 'Package manager download cache measured'; Freed = Format-Bytes $pBytes; Status = if ($pBytes -gt 0) { 'Ready' } else { 'Clean' } })
+
+            $rbBytes = 0.0
+            try {
+                $sh = New-Object -ComObject Shell.Application
+                $rf = $sh.NameSpace(0xA)
+                if ($rf) { foreach ($it in $rf.Items()) { $rbBytes += [double]$it.Size } }
+            } catch {}
+            $maint.Add([PSCustomObject]@{ Task = 'Recycle Bin & DNS/ARP'; Detail = 'Recycle Bin measured (DNS/ARP untouched in audit)'; Freed = Format-Bytes $rbBytes; Status = if ($rbBytes -gt 0) { 'Ready' } else { 'Clean' } })
+
+            $optPreview = New-Object System.Collections.Generic.List[string]
+            Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter } | ForEach-Object {
+                $lt = $_.DriveLetter
+                $pt = Get-Partition -DriveLetter $lt -ErrorAction SilentlyContinue
+                $pd = if ($pt) { Get-PhysicalDisk -DeviceNumber $pt.DiskNumber -ErrorAction SilentlyContinue } else { $null }
+                if ($pd -and $pd.MediaType -eq 'HDD') { $optPreview.Add("${lt}: Defrag") } else { $optPreview.Add("${lt}: TRIM") }
+            }
+            $maint.Add([PSCustomObject]@{ Task = 'Fixed Drive Optimization'; Detail = "Pending: $($optPreview.ToArray() -join ', ')"; Freed = '-'; Status = 'Ready' })
+
+            if ($mpSt) {
+                $maint.Add([PSCustomObject]@{
+                    Task   = 'Defender Signatures'
+                    Detail = "Current v$($mpSt.AntivirusSignatureVersion) (Age: $($mpSt.AntivirusSignatureAge)d, Scan $($mpSt.QuickScanAge)d ago)"
+                    Freed  = 'Checked'
+                    Status = 'OK'
+                })
+            } else {
+                $maint.Add([PSCustomObject]@{ Task = 'Defender Signatures'; Detail = 'Defender status unavailable'; Freed = '-'; Status = 'Skipped' })
+            }
+
+            $freeAfter = $freeBefore
+            $reclaimed = $tBytes + $uBytes + $pBytes + $rbBytes
         }
 
-        $freeAfter = (Get-PSDrive -Name $sysDrive).Free
-        $reclaimed = [math]::Max(0.0, ($freeAfter - $freeBefore))
         $swTotal.Stop()
 
         $score = [math]::Max(0, $score)
@@ -1422,6 +1512,7 @@ $workerScript = {
         }
 
         $Sync.Data = [PSCustomObject]@{
+            IsCleanupRun = $RunCleanup
             HostName     = $env:COMPUTERNAME
             Timestamp    = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
             RuntimeSec   = [math]::Round($swTotal.Elapsed.TotalSeconds, 1)
@@ -1495,10 +1586,11 @@ $workerScript = {
 $script:LatestData = $null
 
 function Render-Dashboard {
-    param($d)
+    param($d, [string]$TargetPage = 'PageOverview')
     $script:LatestData = $d
 
-    $ctrl['TxtHeaderSub'].Text = "$($d.HostName)  |  $($d.OS)  |  Scanned in $($d.RuntimeSec)s ($($d.Timestamp))"
+    $modeTag = if ($d.IsCleanupRun) { 'Audit + Clean' } else { 'Read-Only Audit' }
+    $ctrl['TxtHeaderSub'].Text = "$($d.HostName)  |  $($d.OS)  |  $modeTag in $($d.RuntimeSec)s ($($d.Timestamp))"
 
     $dash = [math]::Round(($d.Score / 100.0) * 39.58, 2)
     $dc = New-Object System.Windows.Media.DoubleCollection
@@ -1527,8 +1619,19 @@ function Render-Dashboard {
     $ctrl['KpiSecVal'].Text = "$secActive / $($d.SecItems.Count)"
     $ctrl['KpiSecSub'].Text = "TPM, VBS, HVCI & Defender audited"
 
-    $ctrl['KpiMaintVal'].Text = $d.ReclaimedStr
-    $ctrl['KpiMaintSub'].Text = "Free on $($env:SystemDrive) $($d.FreeAfterStr)"
+    if ($d.IsCleanupRun) {
+        $ctrl['KpiMaintTitle'].Text       = 'Space Reclaimed'
+        $ctrl['KpiMaintVal'].Text         = $d.ReclaimedStr
+        $ctrl['KpiMaintSub'].Text         = "Cleaned $([char]0x2022) Free on $($env:SystemDrive) $($d.FreeAfterStr)"
+        $ctrl['TxtMaintBannerTitle'].Text = 'Weekly Maintenance & Safe Cleanup Complete'
+        $ctrl['TxtMaintSpaceLabel'].Text  = 'NET SPACE RECLAIMED'
+    } else {
+        $ctrl['KpiMaintTitle'].Text       = 'Reclaimable Space'
+        $ctrl['KpiMaintVal'].Text         = $d.ReclaimedStr
+        $ctrl['KpiMaintSub'].Text         = "Audit only $([char]0x2022) Click Clean & Optimize to free"
+        $ctrl['TxtMaintBannerTitle'].Text = 'Maintenance Preview (Read-Only Audit)'
+        $ctrl['TxtMaintSpaceLabel'].Text  = 'EST. RECLAIMABLE'
+    }
 
     $ctrl['SysInfoPanel'].Children.Clear()
     $ctrl['SysInfoPanel'].Children.Add((New-KVRow "Hardware Model" $d.HwModel)) | Out-Null
@@ -1720,12 +1823,18 @@ function Render-Dashboard {
     $ctrl['MaintDataGrid'].ItemsSource = $d.MaintRows
 
     $ctrl['LoadingOverlay'].Visibility = 'Collapsed'
-    $ctrl['NavOverview'].IsChecked = $true
-    Show-Page 'PageOverview' 'System Overview'
+    if ($TargetPage -eq 'PageMaint') {
+        $ctrl['NavMaint'].IsChecked = $true
+        Show-Page 'PageMaint' 'Weekly Maintenance & Safe Cleanup'
+        Show-Toast "Cleanup & optimization complete ($($d.ReclaimedStr) reclaimed)"
+    } else {
+        $ctrl['NavOverview'].IsChecked = $true
+        Show-Page 'PageOverview' 'System Overview'
+    }
 }
 
 # =======================================================================
-# SEARCH, COPY & RESCAN INTERACTIONS
+# SEARCH, COPY, AUDIT & CLEAN INTERACTIONS
 # =======================================================================
 $ctrl['TxtEventSearch'].Add_TextChanged({
     if (-not $script:LatestData -or $script:LatestData.Events.Count -eq 0) { return }
@@ -1744,6 +1853,7 @@ $ctrl['BtnCopy'].Add_Click({
     if (-not $script:LatestData) { return }
     $d = $script:LatestData
     $secActive = @($d.SecItems | Where-Object { $_.Active }).Count
+    $spaceLabel = if ($d.IsCleanupRun) { 'Space Reclaimed' } else { 'Est. Reclaimable' }
     $summary = @"
 $($d.OSName) Health Summary - $($d.HostName) ($($d.Timestamp))
 Score: $($d.Score)/100 (Grade $($d.Grade))
@@ -1751,16 +1861,17 @@ OS: $($d.OS) | Uptime: $($d.Uptime) | Reboot: $($d.RebootFlag)
 CPU: $($d.CpuLoad)% | RAM: $($d.RamUsed)/$($d.RamTotal) GB ($($d.RamPct)%)
 Security Controls Active: $secActive/$($d.SecItems.Count)
 DISM: $($d.DismTxt) | 24h Sys Errors: $($d.SysErrCount) | 7d KP41/WHEA: $($d.Kp41Count)/$($d.WheaCount)
-Space Reclaimed: $($d.ReclaimedStr) | System Drive Free: $($d.FreeAfterStr)
+${spaceLabel}: $($d.ReclaimedStr) | System Drive Free: $($d.FreeAfterStr)
 "@
     [System.Windows.Clipboard]::SetText($summary)
     Show-Toast "Health summary copied to clipboard"
 })
 
-$script:WorkerRS     = $null
-$script:WorkerPS     = $null
-$script:WorkerHandle = $null
-$script:PollHandled  = $false
+$script:WorkerRS         = $null
+$script:WorkerPS         = $null
+$script:WorkerHandle     = $null
+$script:PollHandled      = $false
+$script:PendingPage      = 'PageOverview'
 
 $script:PollTimer = New-Object System.Windows.Threading.DispatcherTimer
 $script:PollTimer.Interval = [TimeSpan]::FromMilliseconds(80)
@@ -1781,25 +1892,42 @@ $script:PollTimer.Add_Tick({
             if ($script:WorkerRS) { $script:WorkerRS.Close(); $script:WorkerRS.Dispose(); $script:WorkerRS = $null }
         } catch {}
 
+        $ctrl['BtnAudit'].IsEnabled = $true
+        $ctrl['BtnClean'].IsEnabled = $true
+
         if ($script:Sync.Error) {
+            $ctrl['LoadingOverlay'].Visibility = 'Collapsed'
             [System.Windows.MessageBox]::Show("Audit error: $($script:Sync.Error)", "System Health", "OK", "Error") | Out-Null
         } elseif ($script:Sync.Data) {
-            Render-Dashboard $script:Sync.Data
+            Render-Dashboard $script:Sync.Data $script:PendingPage
         }
     }
 })
 
 function Start-AuditRunspace {
+    param([bool]$RunCleanup = $false, [string]$TargetPage = 'PageOverview')
     if ($script:PollTimer.IsEnabled) { $script:PollTimer.Stop() }
     $script:PollHandled = $false
+    $script:PendingPage = $TargetPage
+
+    $ctrl['BtnAudit'].IsEnabled = $false
+    $ctrl['BtnClean'].IsEnabled = $false
+
+    if ($RunCleanup) {
+        $ctrl['TxtLoadingTitle'].Text = "Cleaning & Optimizing $osDisplayName"
+        $ctrl['TxtLoadingFoot'].Text  = "Running safe cleanup, drive optimization & Defender signature update"
+    } else {
+        $ctrl['TxtLoadingTitle'].Text = "Auditing $osDisplayName Telemetry"
+        $ctrl['TxtLoadingFoot'].Text  = "Read-only system health & security audit"
+    }
 
     $ctrl['LoadingOverlay'].Visibility = 'Visible'
     $ctrl['LoadBar'].Value = 5
     $ctrl['LoadPctText'].Text = '5%'
-    $ctrl['LoadStepText'].Text = 'Starting diagnostic & safe maintenance engine...'
+    $ctrl['LoadStepText'].Text = 'Starting diagnostic engine...'
 
     $script:Sync.Pct    = 5
-    $script:Sync.Status = 'Starting diagnostic & safe maintenance engine...'
+    $script:Sync.Status = 'Starting diagnostic engine...'
     $script:Sync.Done   = $false
     $script:Sync.Error  = $null
     $script:Sync.Data   = $null
@@ -1811,19 +1939,25 @@ function Start-AuditRunspace {
 
     $script:WorkerPS = [PowerShell]::Create()
     $script:WorkerPS.Runspace = $script:WorkerRS
-    $null = $script:WorkerPS.AddScript($workerScript).AddArgument($script:Sync)
+    $null = $script:WorkerPS.AddScript($workerScript).AddArgument($script:Sync).AddArgument($RunCleanup)
     $script:WorkerHandle = $script:WorkerPS.BeginInvoke()
 
     $script:PollTimer.Start()
 }
 
-$ctrl['BtnRescan'].Add_Click({
+$ctrl['BtnAudit'].Add_Click({
     if ($script:Sync.Done -eq $true -or $null -eq $script:LatestData) {
-        Start-AuditRunspace
+        Start-AuditRunspace -RunCleanup $false -TargetPage 'PageOverview'
     }
 })
 
-$window.Add_ContentRendered({ Start-AuditRunspace })
+$ctrl['BtnClean'].Add_Click({
+    if ($script:Sync.Done -eq $true -or $null -eq $script:LatestData) {
+        Start-AuditRunspace -RunCleanup $true -TargetPage 'PageMaint'
+    }
+})
+
+$window.Add_ContentRendered({ Start-AuditRunspace -RunCleanup $false -TargetPage 'PageOverview' })
 $window.Add_Closed({
     try { $script:PollTimer.Stop() } catch {}
 })
