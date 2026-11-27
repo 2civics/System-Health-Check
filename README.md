@@ -9,6 +9,8 @@
 
 Built to run seamlessly on both **Windows PowerShell 5.1** and **PowerShell 7.x** across **Windows 10 and Windows 11**, it automatically elevates to Administrator, hides its console window, and executes a non-blocking background audit—delivering an actionable **0–100 Health Score** alongside a 6-tab interactive dashboard.
 
+<img width="1180" height="780" alt="Screenshot 2026-11-27 162155" src="https://github.com/user-attachments/assets/af02ece5-a756-445e-8e93-e24eb43fb997" />
+
 ---
 
 ## Links
