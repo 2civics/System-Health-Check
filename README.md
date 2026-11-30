@@ -239,3 +239,9 @@ Reboot your PC afterward and re-run **System Health Check** to confirm `DISM Che
 
 ### v1.0.0 — Initial Baseline
 * Initial release featuring self-elevating console execution, 8-point system and security checks (OS/uptime, pending reboot, CPU/RAM, disk space/SMART wear, stopped Automatic services, ping/DNS check, 7-point DeviceGuard/LSA/BitLocker/CFA audit, and 24-hour System error logs), age-filtered cleanup, SSD TRIM / HDD Defrag, Windows Defender signature updates, and static HTML report export to the Desktop.
+
+---
+
+## License
+
+Licensed under the [MIT License](LICENSE) — Copyright (c) 2026 Danny Wareham (`waresoft` / `2civics`).
