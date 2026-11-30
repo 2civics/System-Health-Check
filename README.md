@@ -4,6 +4,7 @@
 [![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207.x-5391FE?logo=powershell&logoColor=white)](https://github.com/PowerShell/PowerShell)
 [![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)](https://github.com/2civics/System-Health-Check)
 [![UI](https://img.shields.io/badge/UI-Fluent%20WPF%20(Zero--Dependency)-60CDFF)](#features)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **System Health Check** is a zero-dependency, cross-host PowerShell desktop utility that combines deep Windows diagnostics, hardware and security auditing, and safe weekly maintenance into a native **Fluent UI** application.
 
