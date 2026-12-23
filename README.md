@@ -230,7 +230,7 @@ Reboot your PC afterward and re-run **System Health Check** to confirm `DISM Che
 
 ## Changelog & Release Notes
 
-### What's New in v3.1.3
+### What's New in v3.1.4
 
 - **Code signing:** Now signed with Microsoft Azure Artifact Signing (Authenticode).
 - **No functional changes:** Same code and behavior as the previous version—this patch bump is strictly to ship the signed release.
