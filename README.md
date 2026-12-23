@@ -230,6 +230,11 @@ Reboot your PC afterward and re-run **System Health Check** to confirm `DISM Che
 
 ## Changelog & Release Notes
 
+### What's New in v3.1.3
+
+- **Code signing:** Now signed with Microsoft Azure Artifact Signing (Authenticode).
+- **No functional changes:** Same code and behavior as the previous version—this patch bump is strictly to ship the signed release.
+
 ### What's new for v3.1.2
 - **Separated Audit & Cleanup Actions:** Split the sidebar button into **Re-Run Audit (Read-Only)** and **Clean & Optimize**.
 - **Read-Only Startup Scan:** Launching the app now runs a strictly read-only audit, previewing **Est. Reclaimable Space** and current Defender signature status without modifying files, caches, or drives until **Clean & Optimize** is clicked.
